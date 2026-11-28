@@ -86,6 +86,29 @@ export function codecLabel(raw: string): string {
   return '';
 }
 
+export interface BroadcastAudioTrack {
+  id: number;
+  name: string;
+  codec: string;
+}
+
+export interface BroadcastAudio {
+  tracks: BroadcastAudioTrack[];
+  current: number | null;
+}
+
+// "AUDIO_CODEC_EAC3" and the like, as viewers know them.
+export function audioCodecLabel(raw: string): string {
+  const text = raw.toUpperCase().replace(/^AUDIO_CODEC_/, '');
+  if (text === 'AC3') return 'Dolby Digital';
+  if (text === 'EAC3' || text === 'E_AC3') return 'Dolby Digital Plus';
+  if (text === 'AC4') return 'Dolby AC-4';
+  if (/AAC/.test(text)) return 'AAC';
+  if (/DTS/.test(text)) return 'DTS';
+  if (/MPEG|MP2|MP3/.test(text)) return 'MPEG';
+  return '';
+}
+
 // `unsupported`: no tuner service here (desktop, Simulator);
 // `no-root`: the TV refuses the app and Homebrew Channel is unreachable.
 export type LoadFailure = 'unsupported' | 'no-root' | 'no-channels' | 'no-satellite' | 'failed';
@@ -390,6 +413,36 @@ class BroadcastServiceImpl {
     }
     log.info('Transponders read', 'event=satellite.transponders', `count=${String(all.length)}`);
     return all;
+  }
+
+  // The playing service's audio languages; null when the TV did not say.
+  async audioTracks(broadcastId: string): Promise<BroadcastAudio | null> {
+    if (this.route === 'sample') return null;
+    const reply = await this.call(UTP_BROADCAST, 'getAudioLanguageList', { broadcastId });
+    if (!reply.ok) return null;
+    const list = reply.response.audioLanguageList;
+    const tracks: BroadcastAudioTrack[] = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const entry = record(item);
+      if (typeof entry.audioLanguageId !== 'number') continue;
+      const name = typeof entry.translatedAudioLanguageName === 'string' && entry.translatedAudioLanguageName
+        ? entry.translatedAudioLanguageName
+        : typeof entry.audioLanguageName === 'string' ? entry.audioLanguageName : '';
+      tracks.push({
+        id: entry.audioLanguageId,
+        name,
+        codec: audioCodecLabel(typeof entry.audioCodecType === 'string' ? entry.audioCodecType : ''),
+      });
+    }
+    const current = typeof reply.response.currentAudioLanguageId === 'number' ? reply.response.currentAudioLanguageId : null;
+    return { tracks, current };
+  }
+
+  async setAudioTrack(broadcastId: string, id: number): Promise<boolean> {
+    if (this.route === 'sample') return false;
+    const reply = await this.call(UTP_BROADCAST, 'setAudioLanguage', { broadcastId, audioLanguageId: id });
+    if (!reply.ok) log.warn('Audio switch failed', 'event=satellite.audio.failed');
+    return reply.ok;
   }
 
   // The TV's per-app aspect ratio: "original" keeps a 4:3-flagged service

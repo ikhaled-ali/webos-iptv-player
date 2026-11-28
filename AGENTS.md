@@ -29,7 +29,8 @@ Procedural workflows live in `.agents/skills/` (open Agent Skills format;
   it, `browserslist` in `package.json` must match it).
 - Render with `morph()` + the `html` template — never `innerHTML =`.
   Interpolate untrusted M3U/XMLTV text only through `html`.
-- Every bug fix ships with a regression test that fails without the fix.
+- Don't add new test files or regression tests; the maintainer tests
+  changes. Leave existing tests in place.
 - Add a `tv.sh diag` event only when a bug report could not show the
   failure without it; no event beats a noisy one.
 - Tests and docs use synthetic identifiers only.
@@ -227,12 +228,10 @@ build constant; `scripts/sync-version.mjs` runs on `npm version`.
 - When changing UI behavior, preserve the remote-control and desktop-preview
   experience; keep key handling, focus navigation, and view transitions
   consistent with the `App`/`KeyHandler`/component flow.
-- When changing parsers, services, or bundled-service messaging, add or
-  update the colocated tests for the touched module.
-- **Every bug fix ships with a regression test** — whether the bug came from
-  a review, the user, or anywhere else. Add the narrowest test that covers
-  it (unit where possible, E2E for UI or focus behavior), and confirm it
-  fails without the fix and passes with it.
+- **No new tests.** Don't create `*.test.ts`/`*.test.mjs` files, E2E
+  specs, or regression tests, for features or bug fixes; the maintainer
+  tests changes. Don't delete existing tests unasked; if an intended change
+  breaks one, report it instead of quietly rewriting it.
 - **Add `tv.sh diag` events only where a bug report needs them.** Log a
   state the report could not otherwise reveal: a failure or its reason, a
   fallback taken, a detected engine capability, or a decision the code
@@ -241,9 +240,8 @@ build constant; `scripts/sync-version.mjs` runs on `npm version`.
   that later events imply; a fix that leaves no failure state to observe
   needs no event. Log once per occurrence that matters, never per frame
   or per interaction. Use `createLogger` with `event=<area>.<what>` plus
-  `key=value` fields (never URLs, credentials, or M3U/XMLTV text), and
-  assert each event in a test.
-- **Done** means `npm run typecheck`, `npm run lint`, and the relevant tests
+  `key=value` fields (never URLs, credentials, or M3U/XMLTV text).
+- **Done** means `npm run typecheck`, `npm run lint`, and the existing tests
   pass. Then run the `feature-review` skill for any finished feature.
 - **Git:** commit directly to `main`, only when asked, via the `commit`
   skill — scoped tests first, user-approved message, lines ≤ 72, no trailers.

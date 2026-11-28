@@ -1,6 +1,6 @@
 import type { Action, NumberEvent } from '../types';
-import { Focus, type FocusScope, type Via } from '../navigation/focus-scope';
-import { html, raw, type Safe } from '../utils/dom';
+import { Focus, Tier, type FocusScope, type Via } from '../navigation/focus-scope';
+import { html, inShownView, raw, type Safe } from '../utils/dom';
 import { morph } from '../utils/morph';
 import { onClockTick } from '../utils/clock';
 import { formatTime } from '../utils/time';
@@ -9,6 +9,7 @@ import { t, tp, type TextMessageKey } from '../i18n';
 import { StorageService } from '../services/storage-service';
 import {
   BroadcastService,
+  type BroadcastAudio,
   type BroadcastChannel,
   type BroadcastProgram,
   type BroadcastRoute,
@@ -23,7 +24,7 @@ import { isLunaAvailable } from '../services/luna';
 import { isWebOS } from '../utils/platform';
 import { KeepAwake } from '../services/keep-awake';
 import { BroadcastVideo, type BroadcastVideoStatus } from './broadcast-video';
-import { favoriteIcon, FULLSCREEN_ICON, KEY_ICON, LIVE_CATEGORIES_ICON, LOCK_ICON, TAB_LIVE_ICON, TAB_SATELLITE_ICON } from './icons';
+import { AUDIO_ICON, favoriteIcon, FULLSCREEN_ICON, KEY_ICON, LIVE_CATEGORIES_ICON, LOCK_ICON, TAB_LIVE_ICON, TAB_SATELLITE_ICON } from './icons';
 import { groupIcon } from './group-icon';
 import { PLAYING_MARK } from './item-cards';
 import { liveBadge } from './live-badge';
@@ -42,6 +43,10 @@ const ZAP_DEBOUNCE_MS = 450;
 // 84px plus a 4px gap), hiding as Live's does when left alone.
 const PANEL_ROW_STRIDE = 88;
 const PANEL_HIDE_MS = 5000;
+// The menu carries the program's description, so it waits longer to read.
+const MENU_HIDE_MS = 10000;
+// The audio list is asked for once the tune has settled.
+const AUDIO_FIRST_MS = 2000;
 const UPCOMING_COUNT = 4;
 // Signal and picture readings refresh this often while a channel plays.
 const STATS_FIRST_MS = 1200;
@@ -58,6 +63,7 @@ const KEEP_AWAKE = 'satellite-live';
 type Area = 'groups' | 'channels' | 'preview' | 'notice';
 type PreviewControl = 'favorite' | 'fullscreen' | 'livetv';
 type NoticeAction = 'retry' | 'sample';
+type MenuMode = 'main' | 'audio';
 type Phase = 'idle' | 'loading' | 'ready' | 'failed';
 
 interface SatGroup {
@@ -177,6 +183,14 @@ export class SatelliteView {
   private panelIndex = 0;
   private panelTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly panelVirtual = new VirtualList({ itemSize: PANEL_ROW_STRIDE, overscan: 8, fallbackViewportSize: 900 });
+  // Blue in full screen: the playing channel's info and options.
+  private readonly menuScope: FocusScope;
+  private menuOpen = false;
+  private menuMode: MenuMode = 'main';
+  private menuIndex = 0;
+  private menuTimer: ReturnType<typeof setTimeout> | null = null;
+  private broadcastId: string | null = null;
+  private audio: BroadcastAudio | null = null;
 
   private loadToken = 0;
   private tuneToken = 0;
@@ -215,6 +229,17 @@ export class SatelliteView {
       has: (key) => this.hasKey(key),
       // The list keeps its own focus in view.
       reveal: () => null,
+    });
+    this.menuScope = Focus.register({
+      id: 'view.satellite.menu',
+      root: () => this.ui.querySelector<HTMLElement>('.sat-menu'),
+      restrict: 'self-first',
+      tier: Tier.overlay,
+      hoverOnSettle: true,
+      when: () => this.menuOpen && inShownView(container),
+      onAction: (action, event) => this.handleMenu(action, event),
+      defaultKey: () => this.menuKeys()[this.menuIndex] ?? null,
+      has: key => this.menuKeys().indexOf(key) !== -1,
     });
     this.bindPointer();
     // Live TV takes the broadcast while it is in front; take it back on return.
@@ -306,6 +331,7 @@ export class SatelliteView {
     this.clearTimer('zap');
     this.clearTimer('dwell');
     this.zapId = null;
+    this.closeMenu(false);
     if (this.fullscreen) {
       this.fullscreen = false;
       this.options.onFullscreenChange(false);
@@ -404,12 +430,12 @@ export class SatelliteView {
       this.showPending();
       return;
     }
-    // Land on the channel the TV is on, else the last one watched here.
+    // Land on the channel last watched here, else the one the TV is on.
     const last = StorageService.getSatelliteLastChannel();
-    const resume = (currentId ? this.byId.get(currentId) : undefined)
-      ?? (last ? this.channels.find(channel => channel.serviceKey === last || channel.id === last) : undefined)
+    const resume = (last ? this.channels.find(channel => channel.serviceKey === last || channel.id === last) : undefined)
+      ?? (currentId ? this.byId.get(currentId) : undefined)
       ?? null;
-    this.selectGroup(groupId, resume ? resume.id : null);
+    this.selectGroup(resume && !this.matches(groupId, resume) ? 'all' : groupId, resume ? resume.id : null);
     if (!this.active) return;
     this.render();
     this.revealChannel();
@@ -592,13 +618,14 @@ export class SatelliteView {
     }, PROGRAM_DWELL_MS);
   }
 
-  private clearTimer(which: 'osd' | 'zap' | 'dwell' | 'panel'): void {
+  private clearTimer(which: 'osd' | 'zap' | 'dwell' | 'panel' | 'menu'): void {
     const timer = which === 'osd' ? this.osdTimer : which === 'zap' ? this.zapTimer
-      : which === 'panel' ? this.panelTimer : this.dwellTimer;
+      : which === 'panel' ? this.panelTimer : which === 'menu' ? this.menuTimer : this.dwellTimer;
     if (timer) clearTimeout(timer);
     if (which === 'osd') this.osdTimer = null;
     else if (which === 'zap') this.zapTimer = null;
     else if (which === 'panel') this.panelTimer = null;
+    else if (which === 'menu') this.menuTimer = null;
     else this.dwellTimer = null;
   }
 
@@ -613,12 +640,14 @@ export class SatelliteView {
     this.noSignal = false;
     this.stats = null;
     this.badReadings = 0;
+    this.audio = null;
     this.loadPrograms(channel);
     this.render();
     const sample = this.route === 'sample';
     if (!sample) this.fillScreen();
     const broadcastId = sample ? null : await this.video.prepare();
     if (token !== this.tuneToken || !this.active) return;
+    this.broadcastId = broadcastId;
     const ok = sample || (!!broadcastId && await BroadcastService.tune(channel, broadcastId));
     if (token !== this.tuneToken || !this.active) return;
     this.tuning = false;
@@ -629,6 +658,9 @@ export class SatelliteView {
       KeepAwake.hold(KEEP_AWAKE);
       this.pollPicture(channel, broadcastId, token, STATS_FIRST_MS);
       this.pollReception(channel, broadcastId, token, RECEPTION_FIRST_MS);
+      setTimeout(() => {
+        if (token === this.tuneToken && this.active) void this.loadAudio();
+      }, AUDIO_FIRST_MS);
     }
     if (ok && fullscreen && !this.fullscreen) this.enterFullscreen();
     else this.render();
@@ -726,6 +758,7 @@ export class SatelliteView {
     this.clearTimer('osd');
     this.clearTimer('panel');
     this.panelOpen = false;
+    this.closeMenu(false);
     this.zapId = null;
     this.fullscreen = false;
     this.options.onFullscreenChange(false);
@@ -838,8 +871,146 @@ export class SatelliteView {
     else if (action === 'number') {
       this.closePanel();
       this.tuneNumber(event);
-    } else if (action === 'left' || action === 'right' || action === 'back') this.closePanel();
+    } else if (action === 'blue') {
+      this.closePanel();
+      this.openMenu();
+    } else if (action === 'red' || action === 'left' || action === 'right' || action === 'back') this.closePanel();
     else this.armPanel();
+  }
+
+  // --- Menu ----------------------------------------------------------------
+
+  // The audio row shows only when there is a choice to make.
+  private menuKeys(): string[] {
+    const audio = this.audio;
+    if (this.menuMode === 'audio' && audio) return ['m:back', ...audio.tracks.map(track => `m:t:${String(track.id)}`)];
+    return [...(audio && audio.tracks.length > 1 ? ['m:audio'] : []), 'm:favorite', 'm:livetv'];
+  }
+
+  private async loadAudio(): Promise<void> {
+    const broadcastId = this.broadcastId;
+    if (!broadcastId || this.route === 'sample') return;
+    const token = this.tuneToken;
+    const audio = await BroadcastService.audioTracks(broadcastId);
+    if (token !== this.tuneToken || !this.active) return;
+    const key = this.menuKeys()[this.menuIndex];
+    this.audio = audio;
+    if (this.menuMode === 'audio' && !(audio && audio.tracks.length > 1)) this.menuMode = 'main';
+    const keys = this.menuKeys();
+    const at = key ? keys.indexOf(key) : -1;
+    this.menuIndex = at >= 0 ? at : Math.max(0, Math.min(this.menuIndex, keys.length - 1));
+    this.render();
+    if (this.menuOpen) this.menuScope.track(keys[this.menuIndex] ?? null);
+  }
+
+  // Blue in full screen: over the picture, as the player's menu opens.
+  private openMenu(): void {
+    const channel = this.playingId ? this.byId.get(this.playingId) : null;
+    if (!channel) return;
+    this.clearTimer('zap');
+    this.zapId = null;
+    this.clearTimer('osd');
+    this.osdVisible = false;
+    this.menuMode = 'main';
+    this.menuIndex = 0;
+    this.menuOpen = true;
+    this.loadPrograms(channel);
+    this.render();
+    Focus.push(this.menuScope);
+    this.menuScope.focus(this.menuKeys()[0] ?? null, 'key');
+    this.armMenu();
+    void this.loadAudio();
+  }
+
+  private closeMenu(render = true): void {
+    if (!this.menuOpen) return;
+    this.clearTimer('menu');
+    this.menuOpen = false;
+    Focus.pop(this.menuScope);
+    if (render && this.active) {
+      this.render();
+      this.syncFocus('back');
+    }
+  }
+
+  private armMenu(): void {
+    this.clearTimer('menu');
+    this.menuTimer = setTimeout(() => {
+      this.menuTimer = null;
+      if (this.active) this.closeMenu();
+    }, MENU_HIDE_MS);
+  }
+
+  private showMenuMode(mode: MenuMode, key: string): void {
+    this.menuMode = mode;
+    const keys = this.menuKeys();
+    this.menuIndex = Math.max(0, keys.indexOf(key));
+    this.render();
+    const items = this.ui.querySelector<HTMLElement>('.sat-menu .menu-items');
+    if (items) items.scrollTop = 0;
+    this.menuScope.focus(keys[this.menuIndex] ?? null, 'key');
+    this.armMenu();
+  }
+
+  private handleMenu(action: Action, event?: NumberEvent): void {
+    const keys = this.menuKeys();
+    const key = keys[this.menuIndex];
+    if (action === 'up' || action === 'down') {
+      this.menuIndex = Math.max(0, Math.min(keys.length - 1, this.menuIndex + (action === 'up' ? -1 : 1)));
+      this.menuScope.focus(keys[this.menuIndex] ?? null, 'key');
+      this.armMenu();
+    } else if (action === 'select' || (action === 'right' && key === 'm:audio')) {
+      if (key) this.activateMenu(key);
+    } else if (action === 'back' || action === 'left') {
+      if (this.menuMode === 'audio') this.showMenuMode('main', 'm:audio');
+      else this.closeMenu();
+    } else if (action === 'blue') {
+      this.closeMenu();
+    } else if (action === 'red') {
+      this.closeMenu(false);
+      this.openPanel();
+    } else if (action === 'number') {
+      this.closeMenu();
+      this.tuneNumber(event);
+    } else if (action === 'channel_up' || action === 'channel_down') {
+      this.closeMenu();
+      this.zap(action === 'channel_up' ? 1 : -1);
+    } else {
+      this.armMenu();
+    }
+  }
+
+  private activateMenu(key: string): void {
+    const channel = this.playingId ? this.byId.get(this.playingId) ?? null : null;
+    if (key === 'm:audio') {
+      const current = this.audio ? this.audio.current : null;
+      this.showMenuMode('audio', `m:t:${String(current)}`);
+    } else if (key === 'm:back') {
+      this.showMenuMode('main', 'm:audio');
+    } else if (key === 'm:favorite') {
+      this.toggleFavorite(channel);
+      this.menuScope.focus(key, 'key');
+      this.armMenu();
+    } else if (key === 'm:livetv') {
+      this.closeMenu();
+      void this.openLiveTv(channel);
+    } else if (key.indexOf('m:t:') === 0) {
+      this.pickAudio(Number(key.slice(4)));
+    }
+  }
+
+  private pickAudio(id: number): void {
+    const audio = this.audio;
+    const broadcastId = this.broadcastId;
+    if (!audio || !broadcastId) return;
+    if (audio.current !== id) {
+      this.audio = { tracks: audio.tracks, current: id };
+      // A refused switch reads the TV's choice back.
+      void BroadcastService.setAudioTrack(broadcastId, id).then((ok) => {
+        if (!ok) void this.loadAudio();
+      });
+    }
+    this.showMenuMode('main', 'm:audio');
   }
 
   private zap(step: 1 | -1): void {
@@ -935,14 +1106,8 @@ export class SatelliteView {
       this.stepChannel(action === 'channel_up' ? 1 : -1, true);
       return;
     }
-    if (action === 'green') {
-      this.toggleFavorite(this.area === 'channels' ? this.focusedChannel : this.previewChannel);
-      return;
-    }
-    if (action === 'yellow') {
-      void this.openLiveTv(this.area === 'channels' ? this.focusedChannel : this.previewChannel);
-      return;
-    }
+    // The color keys act only in full screen.
+    if (action === 'red' || action === 'green' || action === 'yellow' || action === 'blue') return;
     switch (this.area) {
       case 'groups': this.handleGroups(action); break;
       case 'channels': this.handleChannels(action); break;
@@ -1091,8 +1256,10 @@ export class SatelliteView {
       this.handlePanel(action, event);
       return;
     }
-    if (action === 'left') {
+    if (action === 'red') {
       this.openPanel();
+    } else if (action === 'blue') {
+      this.openMenu();
     } else if (action === 'back') {
       this.exitFullscreen();
     } else if (action === 'up' || action === 'channel_up') {
@@ -1109,12 +1276,7 @@ export class SatelliteView {
       }
     } else if (action === 'number') {
       this.tuneNumber(event);
-    } else if (action === 'green') {
-      this.toggleFavorite(this.osdChannel);
-      this.showOsd();
-    } else if (action === 'yellow') {
-      void this.openLiveTv(this.osdChannel);
-    } else {
+    } else if (action !== 'green' && action !== 'yellow') {
       this.showOsd();
     }
   }
@@ -1126,6 +1288,14 @@ export class SatelliteView {
     this.container.addEventListener('nav:hover', (event: Event) => {
       const el = event.target as HTMLElement;
       const key = el.getAttribute('data-key');
+      if (key && this.fullscreen && this.menuOpen && key.indexOf('m:') === 0) {
+        const at = this.menuKeys().indexOf(key);
+        if (at < 0) return;
+        this.menuIndex = at;
+        this.menuScope.focus(key, 'pointer');
+        this.armMenu();
+        return;
+      }
       if (key && this.fullscreen && this.panelOpen && key.indexOf('q:') === 0) {
         const at = this.ring.findIndex(channel => channel.id === key.slice(2));
         if (at < 0) return;
@@ -1140,9 +1310,22 @@ export class SatelliteView {
     this.container.addEventListener('nav:unhover', (event: Event) => {
       const key = (event.target as HTMLElement).getAttribute('data-key');
       if (key && key === this.focusScope.focusKey) this.focusScope.conceal();
+      else if (key && this.menuOpen && key === this.menuScope.focusKey) this.menuScope.conceal();
     });
     this.container.addEventListener('click', (event: MouseEvent) => {
       if (this.fullscreen) {
+        if (this.menuOpen) {
+          const row = (event.target as HTMLElement).closest<HTMLElement>('[data-key^="m:"]');
+          const key = row ? row.getAttribute('data-key') ?? '' : '';
+          const at = key ? this.menuKeys().indexOf(key) : -1;
+          if (at >= 0) {
+            this.menuIndex = at;
+            this.menuScope.focus(key, 'pointer');
+            this.activateMenu(key);
+          } else if (!(event.target as HTMLElement).closest('.sat-menu')) this.closeMenu();
+          else this.armMenu();
+          return;
+        }
         if (this.panelOpen) {
           const row = (event.target as HTMLElement).closest<HTMLElement>('[data-key^="q:"]');
           if (row) this.pickPanel(this.ring.find(channel => `q:${channel.id}` === row.getAttribute('data-key')));
@@ -1338,9 +1521,10 @@ export class SatelliteView {
       </div>`;
   }
 
-  private badges(channel: BroadcastChannel): Safe {
+  // `withHd` false when a resolution chip already says it.
+  private badges(channel: BroadcastChannel, withHd = true): Safe {
     return html`
-      ${channel.hd ? html`<span class="sat-badge">${t('satellite.hd')}</span>` : ''}
+      ${channel.hd && withHd ? html`<span class="sat-badge">${t('satellite.hd')}</span>` : ''}
       ${channel.kind === 'radio' ? html`<span class="sat-badge sat-badge-icon" title="${t('satellite.radio')}">${raw(ICONS.radio)}</span>` : ''}
       ${channel.scrambled ? html`<span class="sat-badge sat-badge-icon" title="${t('satellite.encrypted')}">${raw(KEY_ICON)}</span>` : ''}
       ${channel.locked ? html`<span class="sat-badge sat-badge-icon sat-badge-lock">${raw(LOCK_ICON)}</span>` : ''}`;
@@ -1421,16 +1605,16 @@ export class SatelliteView {
     return html`${parts.map(part => html`<span class="sat-quality-chip">${part}</span>`)}`;
   }
 
-  // Under the preview, and as the OSD's last row: the satellite and full
-  // transponder, how the picture looks, and how well it is received. Cached
-  // values show at once, dimmed, until this tune's readings replace them.
-  private renderSignal(channel: BroadcastChannel, compact: boolean): Safe | '' {
+  // Under the preview and in the menu: the satellite and full transponder,
+  // how the picture looks, and how well it is received. Cached values show
+  // at once, dimmed, until this tune's readings replace them.
+  private renderSignal(channel: BroadcastChannel): Safe | '' {
     const sample = this.route === 'sample';
     const stats = sample ? null : this.displayStats(channel);
     const live = !sample && this.isLive(channel);
     const transponder = transponderText(channel);
     return html`
-      <div class="sat-signal ${compact ? 'sat-signal-compact' : ''} ${live ? '' : 'sat-signal-cached'}" data-key="sat-signal">
+      <div class="sat-signal ${live ? '' : 'sat-signal-cached'}" data-key="sat-signal">
         <div class="sat-signal-head">
           ${channel.satellite ? html`<span class="sat-signal-source">${raw(ICONS.satellite)}<span>${channel.satellite}</span></span>` : ''}
           ${transponder ? html`<span class="sat-signal-frequency">${transponder}</span>` : ''}
@@ -1486,7 +1670,7 @@ export class SatelliteView {
                   control === 'livetv' ? t('satellite.openLiveTv') : t('preview.fullScreen')}</span></span>
             </div>` : ''}
         </div>
-        ${this.renderSignal(channel, false)}
+        ${this.renderSignal(channel)}
         <div class="live-preview-details sat-details" data-key="sat-details">
           ${current ? html`
             <h2 class="live-preview-title" dir="auto">${current.title}</h2>
@@ -1525,8 +1709,6 @@ export class SatelliteView {
       <div class="edit-hints sat-hints" data-key="sat-hints">
         <span class="edit-hint"><span class="edit-key key-ok">OK</span><span>${
           fullscreen ? t('preview.fullScreen') : t('satellite.watch')}</span></span>
-        <span class="edit-hint"><span class="edit-key key-green"></span><span>${t('satellite.favorite')}</span></span>
-        <span class="edit-hint"><span class="edit-key key-yellow"></span><span>${t('satellite.openLiveTv')}</span></span>
         <span class="edit-hint sat-hint-digits"><span class="edit-key key-ok">0–9</span><span>${t('satellite.channelNumber')}</span></span>
       </div>`;
   }
@@ -1565,6 +1747,105 @@ export class SatelliteView {
       </div>`;
   }
 
+  private audioLabel(index: number): string {
+    const track = this.audio ? this.audio.tracks[index] : undefined;
+    return track && track.name ? track.name : t('player.audioFallback', { number: index + 1 });
+  }
+
+  // The chosen language, when the service offers more than one.
+  private currentAudio(): string {
+    const audio = this.audio;
+    if (!audio || audio.tracks.length < 2) return '';
+    const at = audio.tracks.findIndex(track => track.id === audio.current);
+    return at >= 0 ? this.audioLabel(at) : '';
+  }
+
+  private miniMeter(label: string, value: number | null): Safe {
+    return html`
+      <span class="sat-mini-meter" data-level="${value === null ? 'none' : meterLevel(value)}">
+        <span class="sat-mini-label">${label}</span>
+        <span class="sat-mini-bar"><span style="width:${String(value ?? 0)}%"></span></span>
+        <span class="sat-mini-value">${value === null ? '–' : `${String(value)}%`}</span>
+      </span>`;
+  }
+
+  private renderMenu(channel: BroadcastChannel, now: number): Safe {
+    const audio = this.audio;
+    let body: Safe;
+    if (this.menuMode === 'audio' && audio) {
+      body = html`
+        <div class="menu-items" data-key="sat-menu-items">
+          <div class="menu-item" data-key="m:back" data-focusable>
+            <span class="menu-check menu-back">‹</span>
+            <span class="menu-item-label">${t('common.back')}</span>
+          </div>
+          ${audio.tracks.map((track, index) => html`
+            <div class="menu-item" data-key="m:t:${String(track.id)}" data-focusable>
+              <span class="menu-check">${track.id === audio.current ? '✓' : ''}</span>
+              <span class="menu-track-label" dir="auto">${this.audioLabel(index)}</span>
+              ${track.codec ? html`<span class="menu-item-value">${track.codec}</span>` : ''}
+            </div>`)}
+        </div>`;
+    } else {
+      const programs = BroadcastService.cachedPrograms(channel, now) ?? [];
+      const current = programAt(programs, now);
+      const next = programs.find(program => program.start >= (current ? current.end : now)) ?? null;
+      const length = current ? current.end - current.start : 0;
+      const fraction = current && length > 0 ? Math.max(0, Math.min(1, (now - current.start) / length)) : 0;
+      const remaining = current ? Math.max(0, Math.ceil((current.end - now) / 60000)) : 0;
+      const favorite = this.favorites.has(channel.serviceKey);
+      const language = this.currentAudio();
+      body = html`
+        <div class="sat-menu-info" data-key="sat-menu-info">
+          <div class="sat-menu-channel">
+            <span class="sat-menu-number">${channel.numberLabel}</span>
+            <span class="sat-menu-name" dir="auto">${channel.name}</span>
+          </div>
+          ${current ? html`
+            <h2 class="sat-menu-title" dir="auto">${current.title}</h2>
+            <div class="sat-menu-schedule">
+              <time>${timeRange(current)}</time>
+              <span>${t('preview.timeLeft', { minutes: remaining })}</span>
+            </div>
+            <div class="sat-progress"><div style="width:${fraction * 100}%"></div></div>
+            ${current.description ? html`<p class="sat-menu-description" dir="auto">${current.description}</p>` : ''}`
+          : html`<p class="sat-menu-empty">${t('epg.noData')}</p>`}
+          ${next ? html`
+            <div class="sat-menu-next">
+              <span class="sat-menu-label">${t('player.upNext')}</span>
+              <time>${formatTime(new Date(next.start))}</time>
+              <span class="sat-menu-next-title" dir="auto">${next.title}</span>
+            </div>` : ''}
+          <div class="sat-meta">
+            <span class="sat-chip">${channel.kind === 'radio' ? t('satellite.radio') : t('satellite.tv')}</span>
+            <span class="sat-chip">${channel.scrambled ? t('satellite.encrypted') : t('satellite.freeToAir')}</span>
+          </div>
+          ${this.renderSignal(channel)}
+        </div>
+        <div class="menu-items" data-key="sat-menu-items">
+          ${language ? html`
+            <div class="menu-item" data-key="m:audio" data-focusable>
+              <span class="menu-icon audio">${raw(AUDIO_ICON)}</span>
+              <span class="menu-item-label">${t('player.audioTrack')}</span>
+              <span class="menu-item-value" dir="auto">${language}</span>
+            </div>` : ''}
+          <div class="menu-item" data-key="m:favorite" data-focusable aria-pressed="${String(favorite)}">
+            <span class="menu-icon sat-menu-favorite">${raw(favoriteIcon(favorite))}</span>
+            <span class="menu-item-label">${t('satellite.favorite')}</span>
+          </div>
+          <div class="menu-item" data-key="m:livetv" data-focusable>
+            <span class="menu-icon">${raw(TAB_LIVE_ICON)}</span>
+            <span class="menu-item-label">${t('satellite.openLiveTv')}</span>
+          </div>
+        </div>`;
+    }
+    return html`
+      <div class="side-panel player-menu sat-menu ${this.menuOpen ? 'visible' : ''}" data-key="sat-menu">${body}</div>`;
+  }
+
+  // A compact bar: the number, then the channel with what plays now and
+  // next, how the picture looks, and how well the dish receives it. The
+  // rows keep their place while the guide is still answering.
   private renderFullscreen(): Safe | '' {
     const channel = this.osdChannel;
     if (!channel) return '';
@@ -1578,41 +1859,55 @@ export class SatelliteView {
     const fraction = current && length > 0 ? Math.max(0, Math.min(1, (now - current.start) / length)) : 0;
     const remaining = current ? Math.max(0, Math.ceil((current.end - now) / 60000)) : 0;
     const zapping = !!this.zapId;
-    // The program rows keep their place whether or not the guide has
-    // answered yet, so the panel never jumps when it does.
+    const sample = this.route === 'sample';
+    const stats = sample ? null : this.displayStats(channel);
+    const live = !sample && this.isLive(channel);
+    const language = zapping || channel.id !== this.playingId ? '' : this.currentAudio();
+    const playingMenu = this.playingId ? this.byId.get(this.playingId) : null;
     return html`
       ${zapping ? '' : this.renderStatus(channel)}
       ${!zapping && channel.kind === 'radio' ? html`<div class="sat-slot-radio sat-fs-radio" data-key="sat-fs-radio">${
         raw(ICONS.radio)}<span>${t('satellite.radio')}</span></div>` : ''}
       ${this.renderPanel(now)}
-      <div class="sat-osd ${this.osdVisible && !this.panelOpen ? 'visible' : ''}" data-key="sat-osd">
+      ${playingMenu ? this.renderMenu(playingMenu, now) : ''}
+      <div class="sat-osd ${this.osdVisible && !this.panelOpen && !this.menuOpen ? 'visible' : ''}" data-key="sat-osd">
         <div class="sat-osd-panel">
-          <div class="sat-osd-row">
-            <span class="sat-osd-number">${channel.numberLabel}</span>
-            <span class="sat-osd-name" dir="auto">${this.favorites.has(channel.serviceKey) ? raw(favoriteIcon(true)) : ''}${channel.name}</span>
-            ${liveBadge()}
-            <span class="sat-badges">${this.badges(channel)}</span>
-            <span class="sat-osd-clock">${formatTime(new Date(now))}</span>
-          </div>
-          <div class="sat-osd-guide">
-            <div class="sat-osd-slot sat-osd-now">
-              <span class="sat-osd-label">${t('player.now')}</span>
+          <span class="sat-osd-number">${channel.numberLabel}</span>
+          <div class="sat-osd-body">
+            <div class="sat-osd-row">
+              <span class="sat-osd-name" dir="auto">${this.favorites.has(channel.serviceKey) ? raw(favoriteIcon(true)) : ''}${channel.name}</span>
+              <span class="sat-badges">${this.badges(channel, !(stats && stats.height))}</span>
+              <span class="sat-osd-chips ${live ? '' : 'sat-osd-cached'}">${this.qualityChips(stats)}</span>
+              ${language ? html`<span class="sat-quality-chip sat-osd-audio">${raw(AUDIO_ICON)}<span dir="auto">${language}</span></span>` : ''}
+              <span class="sat-osd-keys">
+                <span class="sat-osd-key"><span class="edit-key key-red"></span>${t('preview.channelList')}</span>
+                <span class="sat-osd-key"><span class="edit-key key-blue"></span>${t('player.menu')}</span>
+              </span>
+              <span class="sat-osd-clock">${formatTime(new Date(now))}</span>
+            </div>
+            <div class="sat-osd-now">
+              ${current || loaded ? html`<span class="sat-osd-label">${t('player.now')}</span>` : ''}
               <span class="sat-osd-title ${current ? '' : 'sat-osd-muted'}" dir="auto">${
                 current ? current.title : loaded ? t('epg.noData') : ''}</span>
               <time class="sat-osd-time">${current ? timeRange(current) : ''}</time>
-            </div>
-            <div class="sat-osd-slot sat-osd-elapsed">
-              <span class="sat-osd-label"></span>
-              <div><div class="sat-osd-progress"><div style="width:${fraction * 100}%"></div></div></div>
               <span class="sat-osd-remaining">${current ? t('preview.timeLeft', { minutes: remaining }) : ''}</span>
             </div>
-            <div class="sat-osd-slot sat-osd-next ${next ? '' : 'empty'}">
-              <span class="sat-osd-label">${t('player.upNext')}</span>
-              <span class="sat-osd-title" dir="auto">${next ? next.title : ''}</span>
-              <time class="sat-osd-time">${next ? timeRange(next) : ''}</time>
+            <div class="sat-progress sat-osd-progress ${current ? '' : 'sat-osd-idle'}"><div style="width:${fraction * 100}%"></div></div>
+            <div class="sat-osd-foot">
+              <div class="sat-osd-next">
+                ${next ? html`
+                  <span class="sat-osd-label">${t('player.upNext')}</span>
+                  <time class="sat-osd-time">${formatTime(new Date(next.start))}</time>
+                  <span class="sat-osd-next-title" dir="auto">${next.title}</span>` : ''}
+              </div>
+              ${channel.satellite ? html`<span class="sat-osd-source">${raw(ICONS.satellite)}<span>${channel.satellite}</span></span>` : ''}
+              ${sample ? '' : html`
+                <span class="sat-osd-meters ${live ? '' : 'sat-osd-cached'}">
+                  ${this.miniMeter(t('satellite.signalStrength'), stats ? stats.strength : null)}
+                  ${this.miniMeter(t('satellite.signalQuality'), stats ? stats.quality : null)}
+                </span>`}
             </div>
           </div>
-          ${this.renderSignal(channel, true)}
         </div>
       </div>`;
   }

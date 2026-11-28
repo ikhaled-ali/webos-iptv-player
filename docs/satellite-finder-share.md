@@ -46,6 +46,8 @@ Each share has a random 128-bit id that lives as long as the app, so a
 phone that scanned the QR keeps working when sharing is turned off and on.
 The id and broker index ride in the link's fragment
 (`#b=<broker>&t=<id>`), which the browser never sends to the page's host.
+The query carries the app version (`?v=<version>`), so after an update a
+phone can't keep showing an older page it still has open or cached.
 
 | Topic | Retained | Body |
 |---|---|---|

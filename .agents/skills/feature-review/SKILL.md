@@ -47,8 +47,8 @@ Ask through the `user-choice` skill, so the full ranked list — each
 finding's problem, repro, and suggested fix — shows as main text right
 above the options.
 
-Every bug fixed here gets a regression test that fails without the fix and
-passes with it.
+Don't add regression tests for bugs fixed here; the maintainer tests
+changes (see AGENTS.md).
 
 ## 4. Offer one more round
 

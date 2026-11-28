@@ -2300,15 +2300,17 @@ class App {
     // While the channel list is in edit mode the color keys belong to the editor.
     const editingChannels = currentView === 'channels' && this.channelList.isEditing;
     // Satellite tools keep the color keys: leaving would abandon a scan.
+    // Satellite keeps them for its full-screen channel list and menu.
     if (action === 'red' && currentView !== 'epg' && currentView !== 'player' && currentView !== 'satellite-tools'
-        && currentView !== 'recordings' && !editingChannels) {
+        && currentView !== 'satellite' && currentView !== 'recordings' && !editingChannels) {
       this.sidebar.hide();
       this.menu.hide();
       this.player.stop();
       this.openEpg();
       return;
     }
-    if (action === 'blue' && currentView !== 'settings' && currentView !== 'satellite-tools' && !editingChannels) {
+    if (action === 'blue' && currentView !== 'settings' && currentView !== 'satellite-tools'
+        && currentView !== 'satellite' && !editingChannels) {
       if (currentView === 'epg') this.epgGrid.deactivateFilters();
       this.sidebar.hide();
       this.menu.hide();

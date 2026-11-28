@@ -334,13 +334,17 @@ html[data-animation="essential"] .sat-notice-loading {
 /* The OSD speaks the app's own palette: the theme's surface and text, in
    every theme. Blurred glass where the engine can blur the picture; on the
    TV, whose video plane no blur reaches, a nearly opaque panel. It leaves
-   the status strip below free, as the player's OSD does. */
+   the status strip below free, as the player's OSD does. Compact: a number
+   tile, then four short rows, so most of the picture stays in view. */
 .sat-osd-panel {
   position: absolute;
   right: 40px;
   bottom: calc(40px + 28px * var(--font-scale));
   left: 40px;
-  padding: 22px 32px 24px;
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  padding: 18px 28px 18px 18px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: rgb(var(--catalog-hero-scrim-rgb) / 0.94);
@@ -360,32 +364,38 @@ html[data-animation="essential"] .sat-notice-loading {
   }
 }
 
-.sat-osd-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
 .sat-osd-number {
   flex-shrink: 0;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-width: 64px;
-  height: 48px;
+  min-width: 104px;
+  height: calc(104px * var(--font-scale));
   padding: 0 12px;
   border-radius: var(--radius);
   background: var(--bg-tertiary);
-  font-size: 28px;
+  font-size: 36px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.sat-osd-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sat-osd-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: calc(40px * var(--font-scale));
 }
 
 .sat-osd-name {
   min-width: 0;
   overflow: hidden;
-  font-size: 32px;
+  font-size: 30px;
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -404,39 +414,75 @@ html[data-animation="essential"] .sat-notice-loading {
   border-color: var(--border);
 }
 
+.sat-osd-chips {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.sat-osd-audio {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sat-osd-audio span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sat-osd-audio svg {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+
+/* The two color keys this screen answers, before the clock. */
+.sat-osd-keys {
+  display: flex;
+  flex-shrink: 0;
+  gap: 20px;
+  margin-left: auto;
+  font-size: 18px;
+  color: var(--text-secondary);
+}
+
+.sat-osd-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
 .sat-osd-clock {
   flex-shrink: 0;
-  margin-left: auto;
+  padding-left: 12px;
   font-size: 26px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 
-/* Now and next: a compact guide of aligned columns (label, title, time)
-   that stops well short of the trailing edge. Each row keeps its height
-   while empty, so the panel never jumps when the guide answers. */
-.sat-osd-guide {
-  display: table;
-  width: calc(860px * var(--font-scale));
-  max-width: 100%;
-  margin-top: 16px;
-  border-collapse: collapse;
-}
-
-.sat-osd-slot {
-  display: table-row;
-}
-
-.sat-osd-slot > * {
-  display: table-cell;
-  vertical-align: baseline;
+.sat-osd-now,
+.sat-osd-next {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  min-width: 0;
   white-space: nowrap;
 }
 
+.sat-osd-now {
+  height: calc(36px * var(--font-scale));
+  margin-top: 6px;
+}
+
 .sat-osd-label {
-  width: 1%;
-  padding-right: 24px;
+  flex-shrink: 0;
   font-size: 18px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -448,23 +494,13 @@ html[data-animation="essential"] .sat-notice-loading {
   color: var(--accent);
 }
 
-/* max-width: 0 lets a table cell take the free width and still ellipsize. */
 .sat-osd-title {
-  max-width: 0;
-  height: calc(36px * var(--font-scale));
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sat-osd-now .sat-osd-title {
   font-size: 26px;
   font-weight: 500;
-  color: var(--text-primary);
-}
-
-.sat-osd-next .sat-osd-title {
-  font-size: 22px;
-  color: var(--text-secondary);
+  text-overflow: ellipsis;
 }
 
 .sat-osd-title.sat-osd-muted {
@@ -472,48 +508,284 @@ html[data-animation="essential"] .sat-notice-loading {
 }
 
 .sat-osd-time {
-  width: 1%;
-  padding-left: 24px;
+  flex-shrink: 0;
   font-size: 20px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
   color: var(--text-secondary);
 }
 
-.sat-osd-next .sat-osd-time {
+.sat-osd-remaining {
+  flex-shrink: 0;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
-.sat-osd-elapsed > * {
-  padding-top: 2px;
-  padding-bottom: 10px;
-  line-height: 1;
-  vertical-align: middle;
-}
-
-.sat-osd-progress {
+.sat-progress {
   height: 4px;
   overflow: hidden;
   border-radius: 2px;
   background: var(--bg-tertiary);
 }
 
-.sat-osd-progress > div {
+.sat-progress > div {
   height: 100%;
   background: var(--accent);
 }
 
-.sat-osd-remaining {
-  width: 1%;
-  padding-left: 24px;
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.sat-osd-progress {
+  margin: 8px 0 12px;
+}
+
+.sat-osd-progress.sat-osd-idle {
+  visibility: hidden;
+}
+
+.sat-osd-foot {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  height: calc(30px * var(--font-scale));
+}
+
+.sat-osd-next {
+  flex: 1;
+  gap: 14px;
+}
+
+.sat-osd-next .sat-osd-time {
   color: var(--text-muted);
 }
 
-.sat-osd-next.empty {
-  visibility: hidden;
+.sat-osd-next-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 22px;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.sat-osd-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.sat-osd-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sat-osd-source .group-logo {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+
+.sat-osd-meters {
+  display: flex;
+  flex-shrink: 0;
+  gap: 28px;
+}
+
+.sat-mini-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+.sat-mini-label {
+  color: var(--text-secondary);
+}
+
+.sat-mini-bar {
+  width: 96px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-tertiary);
+}
+
+.sat-mini-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-muted);
+}
+
+.sat-mini-meter[data-level="good"] .sat-mini-bar > span { background: var(--success); }
+.sat-mini-meter[data-level="fair"] .sat-mini-bar > span { background: var(--warning); }
+.sat-mini-meter[data-level="poor"] .sat-mini-bar > span { background: var(--danger); }
+
+.sat-mini-value {
+  min-width: calc(48px * var(--font-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-primary);
+}
+
+/* Cached values until this tune's readings arrive. */
+.sat-osd-cached {
+  opacity: 0.55;
+}
+
+/* --- Menu: Blue in full screen, the player's side panel over the picture.
+   The channel's info sits above its options. */
+
+.sat-menu-info {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-bottom: 24px;
+  overflow: hidden;
+}
+
+.sat-menu-channel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.sat-menu-number {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 56px;
+  height: calc(40px * var(--font-scale));
+  padding: 0 10px;
+  border-radius: var(--radius);
+  background: var(--overlay-chip);
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.sat-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 28px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sat-menu-title {
+  display: -webkit-box;
+  margin: 24px 0 0;
+  overflow: hidden;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.3;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sat-menu-schedule {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.sat-menu .sat-progress {
+  margin-top: 10px;
+  background: var(--overlay-chip);
+}
+
+.sat-menu-description {
+  display: -webkit-box;
+  margin: 14px 0 0;
+  overflow: hidden;
+  font-size: 20px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+
+.sat-menu-empty {
+  margin: 24px 0 0;
+  font-size: 20px;
+  color: var(--text-muted);
+}
+
+.sat-menu-next {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 18px;
+  font-size: 20px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.sat-menu-label {
+  flex-shrink: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.sat-menu-next time {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.sat-menu-next-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sat-menu .sat-meta {
+  margin-top: 20px;
+}
+
+.sat-menu .sat-chip {
+  background: var(--overlay-chip);
+}
+
+.sat-menu .sat-signal {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--overlay-divider);
+  background: transparent;
+}
+
+.sat-menu .sat-meter-bar {
+  background: var(--overlay-chip);
+}
+
+.sat-menu-favorite .favorite-glyph {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+.sat-menu-favorite .favorite-glyph.set {
+  fill: currentColor;
+  color: var(--accent);
 }
 
 /* --- Status: the IPTV player's label, at the bottom leading edge */
@@ -670,26 +942,6 @@ html[data-animation="essential"] .sat-notice-loading {
 .sat-meter[data-level="good"] .sat-meter-bar > div { background: var(--success); }
 .sat-meter[data-level="fair"] .sat-meter-bar > div { background: var(--warning); }
 .sat-meter[data-level="poor"] .sat-meter-bar > div { background: var(--danger); }
-
-/* In the OSD: one row under a divider, the meters at the trailing end. */
-.sat-signal.sat-signal-compact {
-  display: flex;
-  align-items: center;
-  gap: 40px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  background: transparent;
-}
-
-.sat-signal-compact .sat-signal-head {
-  flex: 1;
-}
-
-.sat-signal-compact .sat-meters {
-  flex: 0 0 640px;
-  margin-top: 0;
-}
 
 /* Cached values until this tune's readings arrive. */
 .sat-signal-cached .sat-meters,

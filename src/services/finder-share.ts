@@ -94,10 +94,12 @@ export class FinderShareSession {
     return this.stateValue !== 'off';
   }
 
-  // Known once a broker answered, and kept while reconnecting.
+  // Known once a broker answered, and kept while reconnecting. The app
+  // version in the query gives each update its own link, so a phone that
+  // kept an older page open or cached loads the current one.
   get viewerUrl(): string | null {
     return this.id && this.broker >= 0 && (this.stateValue === 'live' || this.stateValue === 'reconnecting')
-      ? viewerUrl(FINDER_VIEWER_URL, this.broker, this.id) : null;
+      ? viewerUrl(`${FINDER_VIEWER_URL}?v=${encodeURIComponent(__APP_VERSION__)}`, this.broker, this.id) : null;
   }
 
   subscribe(listener: () => void): () => void {
